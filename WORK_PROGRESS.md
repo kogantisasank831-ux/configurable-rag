@@ -1,7 +1,7 @@
 # Current work
 
-Status: `active`. 0.5.0 to 0.15.0 are merged (pull requests 2, 3, 4, 6, 7, 8, 10, 12, 13 and 14). The setting for answers that
-reach their length limit (0.16.0, RAG-064) is on branch `claude/project-thread-jzggqh`, in a pull request of its own.
+Status: `active`. 0.16.0 is on `main`. The package moved here on 2026-12-26 from `configurable_rag/` in
+[transformer-explainer](https://github.com/kogantisasank831-ux/transformer-explainer), with its history. Pull request numbers up to 15 in older commits are from there.
 
 Checks: see "Release 0.16.0" in [docs/VALIDATION.md](docs/VALIDATION.md).
 
@@ -18,4 +18,4 @@ Known gaps:
 8. Changing a list of people means adding the document again; there is no call that changes only the list.
 9. A provider that does not say why an answer ended leaves a cut-off unnoticed.
 
-Next action: the owner merges the pull request for 0.16.0.
+Next action: the owner chooses the next change.

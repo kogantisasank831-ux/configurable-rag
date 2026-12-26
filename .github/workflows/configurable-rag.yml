@@ -3,10 +3,8 @@ name: Configurable RAG
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['configurable_rag/**', '.github/workflows/configurable-rag.yml']
   push:
     branches: ['main']
-    paths: ['configurable_rag/**', '.github/workflows/configurable-rag.yml']
 
 permissions:
   contents: read
@@ -18,7 +16,6 @@ concurrency:
 defaults:
   run:
     shell: bash
-    working-directory: configurable_rag
 
 env:
   LITELLM_LOCAL_MODEL_COST_MAP: 'True' # no download while testing
@@ -43,8 +40,8 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: |
-            configurable_rag/pyproject.toml
-            configurable_rag/constraints-tested.txt
+            pyproject.toml
+            constraints-tested.txt
       - name: Install Tesseract
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr
@@ -74,8 +71,8 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
-            configurable_rag/pyproject.toml
-            configurable_rag/constraints-tested.txt
+            pyproject.toml
+            constraints-tested.txt
       - run: python -m pip install --disable-pip-version-check -c constraints-tested.txt -e '.[dev,llm,evaluation]'
       - run: python -m pytest -q tests/test_new_features.py::test_ragas_metrics_use_configured_gateway
 
@@ -97,8 +94,8 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
-            configurable_rag/pyproject.toml
-            configurable_rag/constraints-tested.txt
+            pyproject.toml
+            constraints-tested.txt
       - name: Start the databases
         run: docker compose -f integration/compose.yaml up -d --wait --wait-timeout 300
       - name: Install the package with the tested versions
