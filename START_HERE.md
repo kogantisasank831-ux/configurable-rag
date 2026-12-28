@@ -61,6 +61,7 @@ You need Python 3.12 or 3.13. Docker is needed only if the databases should run 
 | Search or answer again when the result is weak | See [docs/RETRIES.md](docs/RETRIES.md) |
 | Show answers while they are written | `streaming_enabled` in `config/service.yaml`; see [docs/STREAMING.md](docs/STREAMING.md) |
 | Start the HTTP API | Switch it on in `setup.html`, then run `python3 start.py serve` |
+| Test the whole package without an AI key | `python3 scripts/run_functional.py`; see [docs/FUNCTIONAL_TESTS.md](docs/FUNCTIONAL_TESTS.md) |
 | Stop the databases | `docker compose stop`. Your data stays |
 
 After changing the search database, the embedding model or the fields, ingest your documents again.
