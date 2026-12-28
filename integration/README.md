@@ -5,6 +5,9 @@ The explicit integration runner treats missing settings as failures, so an uncon
 Only use disposable test databases: the database tests create uniquely named test indexes/tables and remove them afterwards.
 They do not touch other indexes/tables. Hosted model tests send synthetic policy text and can consume API credits.
 
+For start-to-finish tests of the `rag` command and the API without an AI key, see
+[docs/FUNCTIONAL_TESTS.md](../docs/FUNCTIONAL_TESTS.md).
+
 ## Database tests
 
 From the package root:
