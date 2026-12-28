@@ -30,9 +30,10 @@ from .tracking import FeedbackInput, create_tracking
 
 logger = logging.getLogger(__name__)
 
-# Who is asking, when documents have lists of people. Whoever holds the API key is trusted to tell the truth here,
+# Who is asking, when documents have lists of people or SQL has access levels. Whoever holds the API key is trusted to tell the truth here,
 # so only a server that has checked the person's login may hold it, never a browser or an app on a phone.
 PERSON_HEADER = "X-RAG-User"
+LEVEL_HEADER = "X-RAG-Level"  # that person's access levels for SQL, when the application knows them
 
 
 class QueryRequest(Strict):
@@ -209,18 +210,24 @@ def create_app(config_path: str | Path | None = None) -> Any:
 
     def asker(request: Any) -> dict[str, Any]:
         """The trusted scope of one request, with the person that the calling application names."""
-        if not cfg.access.enabled:
+        if not cfg.names_person:
             return scope
         names = request.headers.getlist(PERSON_HEADER)
         if len(names) != 1:
             raise AccessDenied(f"The header {PERSON_HEADER} must name the person who asks, once")
-        try:
-            person = names[0].encode("latin-1").decode("utf-8")  # servers read headers as Latin-1
-        except UnicodeError:
-            raise AccessDenied(f"The header {PERSON_HEADER} must be UTF-8 text") from None
-        asking = {**scope, cfg.access.user: person}
+        asking = {**scope, cfg.access.user: decoded(names[0], PERSON_HEADER)}
         may_see(cfg.access, asking)
+        levels = request.headers.getlist(LEVEL_HEADER)
+        if levels and cfg.live_data.access.enabled and cfg.live_data.access.who.scope:
+            named = decoded(",".join(levels), LEVEL_HEADER).split(",")
+            asking[cfg.live_data.access.who.scope] = [name.strip() for name in named if name.strip()]
         return asking
+
+    def decoded(value: str, header: str) -> str:
+        try:
+            return value.encode("latin-1").decode("utf-8")  # servers read headers as Latin-1
+        except UnicodeError:
+            raise AccessDenied(f"The header {header} must be UTF-8 text") from None
 
     asker.__annotations__["request"] = Request  # a name inside this function is not found by FastAPI
 

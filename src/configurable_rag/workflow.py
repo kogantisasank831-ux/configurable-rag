@@ -160,8 +160,8 @@ def route(run: Run, state: State) -> dict[str, Any]:
         return {}
     rag, question = run.rag, state["resolved"]
     try:
-        choice = choose_route(rag, question, run.budget, filtered=state["filters"] is not None)
-        validate_tools(rag, choice.tools, run.scope)
+        choice = choose_route(rag, question, run.scope, run.budget, filtered=state["filters"] is not None)
+        validate_tools(rag, choice.tools, run.scope, run.budget)
     except InvalidDecision:
         run.budget.trace.append({"event": "question_route", "route": None, "reason": "invalid_choice"})
         return {}
@@ -196,7 +196,7 @@ def plan(run: Run, state: State) -> dict[str, Any]:
     routed = not explicit and cfg.live_data.enabled and cfg.live_data.auto_route
     if not cfg.planning.enabled and not cfg.evidence_check.enabled:
         if routed:
-            route = rag._route(question, run.budget)
+            route = rag._route(question, run.scope, run.budget)
             if route.needs_clarification:
                 return result("needs_clarification", "Please provide the missing identifiers or dates.")
             calls = [PlannedTool.model_validate(call.model_dump()) for call in route.tools]
@@ -206,13 +206,13 @@ def plan(run: Run, state: State) -> dict[str, Any]:
         if len(calls) > cfg.live_data.max_tools:
             raise IntegrationError("Too many live tools requested")
         if any(call.name == WRITE_SQL for call in calls):
-            validate_tools(rag, calls, run.scope)
+            validate_tools(rag, calls, run.scope, run.budget)
     else:
         try:
-            validate_tools(rag, calls, run.scope)  # before any model sees the question
+            validate_tools(rag, calls, run.scope, run.budget)  # before any model sees the question
             if cfg.planning.enabled:
-                planned = plan_question(rag, question, run.budget, explicit, chosen(run, state))
-                validate_tools(rag, planned.tools, run.scope)
+                planned = plan_question(rag, question, run.scope, run.budget, explicit, chosen(run, state))
+                validate_tools(rag, planned.tools, run.scope, run.budget)
                 requirements = planned.requirements
                 run.budget.trace.append(
                     {
@@ -228,11 +228,11 @@ def plan(run: Run, state: State) -> dict[str, Any]:
                 if not explicit:
                     calls = planned.tools
             elif routed:
-                route = rag._route(question, run.budget)
+                route = rag._route(question, run.scope, run.budget)
                 if route.needs_clarification:
                     return clarify(run, "Please provide the missing identifiers or dates.")
                 calls = [PlannedTool.model_validate(call.model_dump()) for call in route.tools]
-                validate_tools(rag, calls, run.scope)
+                validate_tools(rag, calls, run.scope, run.budget)
                 queries = queries if route.use_documents else []
         except InvalidDecision:
             return stop(run, "invalid_plan", "The collection plan was invalid; no answer was generated.")
@@ -275,11 +275,12 @@ def next_step(run: Run, state: State) -> dict[str, Any]:
             found,
             {"queries": searched, "tools": asked},
             cfg.max_steps - step,
+            run.scope,
             run.budget,
             state["tool_calls"] is not None,
             chosen(run, state),
         )
-        validate_tools(rag, planned.tools, run.scope)
+        validate_tools(rag, planned.tools, run.scope, run.budget)
         queries = [rag._question(query) for query in planned.queries]
     except (InvalidDecision, ConfigurationError):
         # What was found so far still counts; the answer names the parts that are missing.

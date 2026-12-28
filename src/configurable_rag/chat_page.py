@@ -37,12 +37,12 @@ class ChatQuestion(Strict):
 
 def who_asks(cfg: Config, scope: dict[str, Any], chosen: dict[str, Any]) -> dict[str, Any]:
     """The trusted scope of every question. Refuses at the start what would fail at each question."""
-    if not cfg.access.enabled:
+    if not cfg.names_person:
         scope = {**scope, **chosen}
     else:  # as in the API, a name that stands for all callers is nobody's name
         scope = {**{key: value for key, value in scope.items() if key != cfg.access.user}, **chosen}
         if cfg.access.user not in scope:
-            raise AccessDenied("Documents have lists of people. Say who asks: rag chat --user NAME")
+            raise AccessDenied("Access depends on the person. Say who asks: rag chat --user NAME")
         may_see(cfg.access, scope)
     if cfg.sessions.enabled and any(not scope.get(key) for key in cfg.sessions.scope_fields):
         raise AccessDenied(f"Chats need a value for {', '.join(cfg.sessions.scope_fields)}: use --scope")
@@ -103,7 +103,7 @@ def create_chat_app(cfg: Config, base: Path, scope: dict[str, Any], key: str) ->
     @app.get("/about", dependencies=[Depends(authenticate)])
     def about() -> dict[str, Any]:
         return {
-            "person": str(scope[cfg.access.user]) if cfg.access.enabled else None,
+            "person": str(scope[cfg.access.user]) if cfg.names_person else None,
             "remembers": cfg.sessions.enabled,
             "max_question_chars": cfg.limits.max_question_chars,
         }

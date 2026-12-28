@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
@@ -571,6 +572,101 @@ class ReadableTable(Strict):
         return self
 
 
+class RowRule(Strict):
+    """What one column must hold for a row to be readable. A list means: any of these."""
+
+    person: str | None = None  # equal to this trusted value of the person who asks, or to one of its values
+    equals: str | int | bool | date | list[str | int | bool | date] | None = None
+    not_equals: str | int | bool | date | list[str | int | bool | date] | None = None
+    min: int | float | date | None = None
+    max: int | float | date | None = None
+
+    @model_validator(mode="after")
+    def check(self) -> RowRule:
+        kinds = [self.person, self.equals, self.not_equals]
+        limits = self.min is not None or self.max is not None
+        if sum(kind is not None for kind in kinds) + limits != 1:
+            raise ValueError("a row rule needs one of person, equals, not_equals, or min and max")
+        if self.equals == [] or self.not_equals == []:
+            raise ValueError("a row rule needs at least one value")
+        return self
+
+
+class TableAccess(Strict):
+    """What a level opens of one readable table. Empty: all its listed columns and rows."""
+
+    columns: list[str] | None = Field(None, min_length=1)  # only these
+    hide: list[str] = Field(default_factory=list)  # all but these
+    # A row is readable when it fits one of these; within one, every column must fit.
+    rows: list[dict[str, RowRule]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check(self) -> TableAccess:
+        if self.columns is not None and self.hide:
+            raise ValueError("a table takes columns or hide, not both")
+        if not all(self.rows):
+            raise ValueError("a row rule needs at least one column")
+        for name in (name for choice in self.rows for name in choice):
+            if not re.fullmatch(r"[\w$ ]{1,128}", name):
+                raise ValueError("column names may contain only letters, digits, spaces, _ and $")
+        return self
+
+
+class AccessLevel(Strict):
+    description: str | None = None
+    tables: Literal["all"] | dict[str, dict[str, TableAccess | None]] = Field(
+        default_factory=dict
+    )  # by source
+    queries: Literal["all"] | list[str] = Field(default_factory=list)  # approved queries
+
+    def table(self, source: str, name: str) -> TableAccess | None:
+        if self.tables == "all":
+            return TableAccess()
+        opened = self.tables.get(source, {})
+        return (opened[name] or TableAccess()) if name in opened else None
+
+
+class LevelRule(Strict):
+    """The logic that finds the access levels of a person. Exactly one way."""
+
+    people: dict[str, list[str]] | None = None  # name: levels
+    query: str | None = None  # a SELECT with the column level; other columns are values for row rules
+    source: str | None = None  # the database of that query
+    function: str | None = None  # file.py:name, a function of the project itself
+    scope: str | None = None  # the trusted value in which the application names the levels
+
+    @field_validator("people", mode="before")
+    @classmethod
+    def lists(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        return {name: [levels] if isinstance(levels, str) else levels for name, levels in value.items()}
+
+    @model_validator(mode="after")
+    def check(self) -> LevelRule:
+        if sum(way is not None for way in (self.people, self.query, self.function, self.scope)) != 1:
+            raise ValueError("SQL access needs one of who.people, who.query, who.function or who.scope")
+        if (self.query is None) != (self.source is None):
+            raise ValueError("who.query and who.source belong together")
+        if self.function is not None and not re.fullmatch(r"[^:]+\.py:[A-Za-z_]\w*", self.function):
+            raise ValueError("write who.function as file.py:name, with a path in the package folder")
+        return self
+
+
+class SQLAccess(Feature):
+    """Which tables, columns, rows and approved queries each person may read. Off: everyone reads all that is listed."""
+
+    who: LevelRule = Field(default_factory=lambda: LevelRule(people={}))
+    levels: dict[str, AccessLevel] = Field(default_factory=dict)  # the highest first
+    default: str | None = None  # for a person without a level; empty: no access
+
+
+class GrantedTable(ReadableTable):
+    """A readable table as one person sees it. Made for each request, never written in the settings."""
+
+    rows: list[dict[str, RowRule]] = Field(default_factory=list)
+
+
 class WrittenSQL(Strict):
     """SQL that the AI writes. Used when live_data.mode is ai or both."""
 
@@ -596,6 +692,7 @@ class LiveData(Feature):
     # approved: only the queries in tools; ai: only queries the AI writes; both: approved ones first.
     mode: Literal["approved", "ai", "both"] = "approved"
     written: WrittenSQL = Field(default_factory=WrittenSQL)
+    access: SQLAccess = Field(default_factory=SQLAccess)
     sources: dict[str, DataSource] = Field(default_factory=dict)
     tools: dict[str, Tool] = Field(default_factory=dict)
     # Default is explicit tool invocation; automatic routing is separately opt-in.
@@ -989,6 +1086,8 @@ class Config(Strict):
                     "AI-written SQL requires auto_route or planning, or a question route that uses sql",
                 )
                 model(live.written.model)
+            if live.access.enabled:
+                self._sql_access(require)
             for tool in self.live_data.tools.values():
                 require(tool.source in self.live_data.sources, "tool references undefined source")
             if self.live_data.auto_route:
@@ -1162,6 +1261,40 @@ class Config(Strict):
                 for alias in filter(None, active):
                     require(bool(self.models[alias].guardrails), "proxy mode requires model guardrails")
         return self
+
+    @property
+    def names_person(self) -> bool:
+        """Whether every question must say who asks."""
+        return self.access.enabled or (self.live_data.enabled and self.live_data.access.enabled)
+
+    def _sql_access(self, require: Any) -> None:
+        live, access = self.live_data, self.live_data.access
+        require(bool(access.levels), "SQL access needs levels")
+        known = access.levels.keys()
+        require(
+            access.default is None or access.default in known, "SQL access: default names an unknown level"
+        )
+        for name, levels in (access.who.people or {}).items():
+            require(set(levels) <= known, f"SQL access: {name} has an unknown level")
+        if access.who.source is not None:
+            require(access.who.source in live.sources, "SQL access: who.source is an undefined source")
+        if self.sessions.enabled:
+            # Otherwise one person could continue the chat, and read the data, of another.
+            require(self.access.user in self.sessions.scope_fields, "SQL access needs chats separated by person: "
+                    f"add {self.access.user} to sessions.scope_fields")  # fmt: skip
+        for name, level in access.levels.items():
+            if level.queries != "all":
+                require(set(level.queries) <= live.tools.keys(), f"SQL access: {name} names an unknown query")
+            for source, tables in level.tables.items() if level.tables != "all" else ():
+                for table, grant in tables.items():
+                    place, listed = f"{name}, {table}", live.written.tables.get(source, {}).get(table)
+                    require(listed is not None, f"SQL access: {place} is not under the readable tables")
+                    chosen = {*(grant.columns or ()), *grant.hide} if grant else set()
+                    require(chosen <= listed.columns.keys(), f"SQL access: {place} names an unlisted column")
+                    if grant:
+                        require(
+                            listed.columns.keys() - set(grant.hide), f"SQL access: {place} hides every column"
+                        )
 
 
 class UniqueLoader(yaml.SafeLoader):

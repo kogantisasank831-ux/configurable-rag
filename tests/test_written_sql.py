@@ -15,6 +15,7 @@ from configurable_rag.check import check as check_connections
 from configurable_rag.config import ReadableTable
 from configurable_rag.errors import AccessDenied, FeatureDisabled, IntegrationError
 from configurable_rag.intelligence import offered_tools
+from configurable_rag.models import Budget
 from configurable_rag.written_sql import Refused, secure
 
 STOCK = {"description": "Pieces in the shop", "columns": {"item": "Name", "pieces": "How many"}}
@@ -210,7 +211,8 @@ def test_each_mode_offers_only_its_queries(tmp_path: Path, monkeypatch: Any) -> 
         base = tmp_path / mode
         base.mkdir()
         settings = shop(base, monkeypatch, mode)
-        offered[mode] = offered_tools(Config.model_validate(settings))
+        with make(base, settings) as rag:
+            offered[mode] = offered_tools(rag, {}, Budget.from_config(rag.config))
         if mode != "approved":
             continue
         with make(base, settings, ASK, "x") as rag:

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.17.0 (2026-12-28)
+
+Each person can have access levels that decide which tables, columns, rows and queries SQL may use. See
+[docs/SQL_ACCESS.md](docs/SQL_ACCESS.md).
+
+### Upgrade
+
+- Nothing changes until you switch it on.
+- Questions stopped under an earlier version cannot be resumed after the upgrade; ask them again.
+
+### Added
+
+- `RAG_SQL_ACCESS_ENABLED`, and the file `config/sql_access.yaml` with the levels and the logic that finds the level of a
+  person: a list, a query on your database, a Python function of yours, or your application.
+- Levels for your own queries too, and values from the lookup as their `scope` parameters.
+- `rag access --user NAME` and `Rag.sql_access()` show what one person may read. `rag check` tests the levels.
+- The header `X-RAG-Level` in the API, and `--user` for `rag sql` and `rag tool`.
+
+### Changed
+
+- With levels on, every question over the API needs the header `X-RAG-User`, as with document access.
+- On SQLite, a misspelled column of a readable table is now an error instead of a text.
+
 ## 0.16.0 (2026-12-26)
 
 An answer that reaches its length limit, and so stops in the middle, is no longer shown as if it were whole.

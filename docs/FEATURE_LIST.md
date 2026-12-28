@@ -52,6 +52,7 @@
 47. Step-by-step lookup: the planner uses the result of one lookup in the next, up to a limit chosen by the user.
 48. A chat page to try the package on your own computer, with sources, route and steps.
 49. Answers that appear while they are made, without showing what a check would hide.
+50. Access levels for SQL: which tables, columns, rows and queries each person may use, found by a list, a query, a function or your application.
 
 The core has two direct dependencies: Pydantic and PyYAML. Other libraries are installed only for selected features.
 Confidence scores are quality signals, not guarantees of correctness. Custom scoring functions are registered in Python

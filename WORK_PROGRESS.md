@@ -1,9 +1,9 @@
 # Current work
 
-Status: `active`. 0.16.0 is on `main`. The package moved here on 2026-12-26 from `configurable_rag/` in
+Status: `active`. 0.16.0 is on `main`; 0.17.0, access levels for SQL, waits for review. The package moved here on 2026-12-26 from `configurable_rag/` in
 [transformer-explainer](https://github.com/kogantisasank831-ux/transformer-explainer), with its history. Pull request numbers up to 15 in older commits are from there.
 
-Checks: see "Release 0.16.0" in [docs/VALIDATION.md](docs/VALIDATION.md).
+Checks: see "Release 0.17.0" in [docs/VALIDATION.md](docs/VALIDATION.md).
 
 Known gaps:
 
@@ -18,4 +18,6 @@ Known gaps:
 8. Changing a list of people means adding the document again; there is no call that changes only the list.
 9. A provider that does not say why an answer ended leaves a cut-off unnoticed.
 
-Next action: the owner chooses the next change.
+10. Access levels were not tried with a real model, and not on MySQL outside GitHub's tests.
+
+Next action: the owner reviews the pull request for 0.17.0.

@@ -54,6 +54,7 @@ You need Python 3.12 or 3.13. Docker is needed only if the databases should run 
 | Let one lookup use the result of another | `planning_steps_enabled` in `config/quality.yaml`; see [docs/ROUTING.md](docs/ROUTING.md) |
 | Choose between SQL, a few files and document search | See [docs/SOURCES.md](docs/SOURCES.md) |
 | Let only some people see a document | `access_enabled` in `config/search.yaml`; see [docs/ACCESS.md](docs/ACCESS.md) |
+| Decide which tables, columns and rows a person may read with SQL | `sql_access_enabled` in `config/sql.yaml`, rules in `config/sql_access.yaml`; see [docs/SQL_ACCESS.md](docs/SQL_ACCESS.md) |
 | Filter by your own fields | Edit `config/fields.yaml` and set `fields_file: config/fields.yaml` in `config/ingestion.yaml` |
 | Change the code | Edit `src/configurable_rag`. Changes work at once, without installing again |
 | Read PDFs, scans or Office files, or split differently | See [docs/INGESTION.md](docs/INGESTION.md) |

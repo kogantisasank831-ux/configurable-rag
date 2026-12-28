@@ -39,6 +39,12 @@ tools:
 jobs:
   items: {tool: stock, id_column: id, text_columns: [name]}
 """
+SQL_ACCESS = """
+who: {people: {alice: all, bob: few}}
+levels:
+  all: {tables: all, queries: all}
+  few: {queries: [stock, orders], tables: {}}
+"""
 # Everything a switch may need, so a test can turn on any single one.
 FILLED = {
     "RAG_POSTGRES_URL": "postgresql://u:p@localhost/x",
@@ -75,6 +81,8 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 def folder(path: Path, **values: str) -> Path:
     path.mkdir(exist_ok=True)
     (path / "queries.yaml").write_text(QUERIES)
+    (path / "config").mkdir(exist_ok=True)
+    (path / "config/sql_access.yaml").write_text(SQL_ACCESS)
     (path / "stock.sql").write_text("SELECT id, name FROM items WHERE name = :item")
     (path / "fields.yaml").write_text("fields: {updated_at: {type: string}}")
     (path / "schema.json").write_text('{"type": "object"}')
@@ -114,7 +122,12 @@ def test_each_switch_works_from_env_alone(setting: Any, tmp_path: Path) -> None:
             turn_on(need)
 
     turn_on(setting.name)
-    if setting.name in ("RAG_AI_CHOOSES_QUERIES", "RAG_DATA_SUMMARY_ENABLED", "RAG_DATABASE_IMPORT_ENABLED"):
+    if setting.name in (
+        "RAG_SQL_ACCESS_ENABLED",
+        "RAG_AI_CHOOSES_QUERIES",
+        "RAG_DATA_SUMMARY_ENABLED",
+        "RAG_DATABASE_IMPORT_ENABLED",
+    ):
         values["RAG_MARIADB_ENABLED"] = "true"
 
     def state(value: str, name: str) -> Any:
@@ -440,7 +453,7 @@ def test_ingest_and_search_from_a_folder(tmp_path: Path) -> None:
 
 def test_access_and_page_tokens_work_from_the_files_alone(tmp_path: Path) -> None:
     path = folder(tmp_path / "x", RAG_POSTGRES_URL="postgresql://u:p@localhost/x")
-    (path / "config").mkdir()
+    (path / "config").mkdir(exist_ok=True)
     search = "search_enabled: true\naccess_enabled: true\n"
     (path / "config/search.yaml").write_text(search + "access_record_field: rfq_id\n")
     config = load_config(path)

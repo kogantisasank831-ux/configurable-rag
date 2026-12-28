@@ -179,6 +179,14 @@ class Rag:
             self._live = LiveTools(self.config, self.base)
         return self._live
 
+    def reach(self, scope: dict[str, Any], budget: Budget) -> Any:
+        """What the person who asks may read with SQL. Without access levels this opens no database."""
+        from .sql_access import unlimited
+
+        if not self.config.live_data.access.enabled:
+            return unlimited(self.config)
+        return self.live.reach(scope, budget)
+
     def _semantic_check(self, text: str, stage: str, budget: Budget) -> None:
         cfg = self.config.guardrails
         if cfg.enabled and cfg.semantic():
@@ -754,7 +762,7 @@ class Rag:
             raise AccessDenied("Approved queries are off: the SQL mode is ai")
         with self._recorded("tool", scope or {}, budget) as (_, record):
             record["detail"] = {"tool": name, "parameters": parameters}
-            return live.execute(name, parameters, scope or {}, budget)
+            return live.execute(name, parameters, scope or {}, budget, job=_job)
 
     def try_sql(
         self, question: str, database: str | None = None, *, scope: dict[str, Any] | None = None
@@ -765,9 +773,12 @@ class Rag:
         cfg = self.config.live_data
         if not cfg.enabled or cfg.mode == "approved":
             raise FeatureDisabled("AI-written SQL is off: set RAG_SQL_MODE to ai or both")
-        database = database or next(name for name, tables in cfg.written.tables.items() if tables)
         budget, question = Budget.from_config(self.config), self._question(question)
         with self._recorded("sql", scope or {}, budget, question=question) as (_, record):
+            readable = [name for name, tables in self.reach(scope or {}, budget).tables.items() if tables]
+            if not readable:
+                return {"sql": None, "rows": [], "message": "This person may not read any table"}
+            database = database or readable[0]
             self._semantic_check(question, "question", budget)
             sql = write(self, database, question, question, scope or {}, budget)
             record["detail"] = {"database": database}
@@ -776,6 +787,13 @@ class Rag:
             result = self.live.execute_written(database, sql, scope or {}, budget)
             self._semantic_check(prompt_json(result), "tool", budget)
             return json.loads(self.rules.apply(prompt_json(result), "documents"))
+
+    def sql_access(self, *, scope: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The access levels of a person, and the tables, columns, rows and queries that they open. For setting up
+        and checking the rules; no business data is read."""
+        from .sql_access import summary
+
+        return summary(self.live.reach(scope or {}, Budget.from_config(self.config)))
 
     def try_route(self, question: str, *, scope: dict[str, Any] | None = None) -> dict[str, Any]:
         """The route and the queries that the AI picks for a question, to try out your routes. Nothing runs."""
@@ -788,17 +806,17 @@ class Rag:
             self._check_records(question, scope or {}, budget)
             self._semantic_check(question, "question", budget)
             try:
-                choice = choose_route(self, question, budget)
-                validate_tools(self, choice.tools, scope or {})
+                choice = choose_route(self, question, scope or {}, budget)
+                validate_tools(self, choice.tools, scope or {}, budget)
             except InvalidDecision as exc:
                 raise IntegrationError(f"The AI gave no usable choice: {exc.__cause__ or exc}") from exc
             record["detail"] = {"route": choice.route}
             return choice.model_dump()
 
-    def _route(self, question: str, budget: Budget) -> Route:
+    def _route(self, question: str, scope: dict[str, Any], budget: Budget) -> Route:
         from .intelligence import offered_tools
 
-        tools = offered_tools(self.config)
+        tools = offered_tools(self, scope, budget)
         files = self.context_file_names()
         given = f" These files always reach the answer, so use no tool for them: {files}." if files else ""
         response = self.gateway.call(

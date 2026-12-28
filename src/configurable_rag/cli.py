@@ -185,16 +185,22 @@ def main() -> None:
     written = sub.add_parser("sql", help="Try the SQL that the AI writes for a question")
     written.add_argument("question")
     written.add_argument("--database")
+    written.add_argument("--user", help="Who is asking, when access depends on the person")
     written.add_argument("--scope")
+    reading = sub.add_parser(
+        "access", help="Show what a person may read with SQL: tables, columns, rows, queries"
+    )
+    reading.add_argument("--user", help="The person")
+    reading.add_argument("--scope")
     routed = sub.add_parser("route", help="Try which question route the AI picks for a question")
     routed.add_argument("question")
-    routed.add_argument("--user", help="Who is asking, when documents have lists of people")
+    routed.add_argument("--user", help="Who is asking, when access depends on the person")
     routed.add_argument("--scope")
     for name in ("retrieve", "ask"):
         command = sub.add_parser(name)
         command.add_argument("question")
         command.add_argument("--filters")
-        command.add_argument("--user", help="Who is asking, when documents have lists of people")
+        command.add_argument("--user", help="Who is asking, when access depends on the person")
         command.add_argument("--scope")
         if name == "ask":
             command.add_argument("--session-id")
@@ -203,10 +209,11 @@ def main() -> None:
     resume = sub.add_parser("resume", help="Continue a stopped or failed question")
     resume.add_argument("request_id")
     resume.add_argument("--scope")
-    resume.add_argument("--user", help="Who is asking, when documents have lists of people")
+    resume.add_argument("--user", help="Who is asking, when access depends on the person")
     tool = sub.add_parser("tool")
     tool.add_argument("name")
     tool.add_argument("--parameters")
+    tool.add_argument("--user", help="Who is asking, when access depends on the person")
     tool.add_argument("--scope")
     args = parser.parse_args()
     handler = logging.StreamHandler()
@@ -325,6 +332,8 @@ def main() -> None:
                 output = rag.try_guardrails(args.text, args.where)
             elif args.command == "sql":
                 output = rag.try_sql(args.question, args.database, scope=scope)
+            elif args.command == "access":
+                output = rag.sql_access(scope=scope)
             elif args.command == "route":
                 output = rag.try_route(args.question, scope=scope)
             elif args.command == "resume":

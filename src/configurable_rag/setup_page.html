@@ -178,6 +178,10 @@ function problems(v) {
     else if (on("RAG_TOPIC_CHECK_ENABLED", v) && !stages.includes("question")) add("RAG_TOPIC_CHECK_ENABLED", "looks at the question, which is switched off above");
   }
   if (active(BY.RAG_SQL_MODE, v) && v.RAG_SQL_MODE !== "approved" && v.RAG_AI_CHOOSES_QUERIES === false && !on("RAG_PLANNING_ENABLED", v) && !on("RAG_QUESTION_ROUTING_ENABLED", v)) add("RAG_AI_CHOOSES_QUERIES", "must not be off when the AI writes SQL");
+  if (on("RAG_SQL_ACCESS_ENABLED", v) && on("RAG_CHAT_ENABLED", v)) {
+    const who = String(v.RAG_ACCESS_USER || BY.RAG_ACCESS_USER.default).trim();
+    if (!list(v.RAG_CHAT_SCOPE_FIELDS || BY.RAG_CHAT_SCOPE_FIELDS.default).includes(who)) add("RAG_CHAT_SCOPE_FIELDS", `needs ${who}, so that nobody continues the chat of somebody else`);
+  }
   if (has("RAG_FILE_TYPES", t => !t)) add("RAG_FILE_TYPES", "needs at least one choice");
   if (has("RAG_SPLIT_METHOD", t => t === "semantic") && !on("RAG_EMBEDDING_ENABLED", v)) add("RAG_SPLIT_METHOD", "needs search by meaning");
   if (has("RAG_SPLIT_OVERLAP", t => t && t !== shown(BY.RAG_SPLIT_OVERLAP) && Number(t) >= Number(v.RAG_SPLIT_SIZE || BY.RAG_SPLIT_SIZE.default))) add("RAG_SPLIT_OVERLAP", "must be smaller than the longest passage");
@@ -339,6 +343,7 @@ const TITLES = {
   RAG_AI_CHOOSES_QUERIES: "Let the AI decide which data a question needs",
   RAG_SQL_MODE: "Which SQL answers questions", RAG_SQL_RULES: "Rules for the SQL that the AI writes", RAG_SQL_MODEL: "Model that writes SQL. Empty: the AI model",
   RAG_QUERIES_FILE: "File with your queries, and the tables the AI may read", RAG_SQL_SECONDS: "Longest time for one AI-written query, in seconds",
+  RAG_SQL_ACCESS_ENABLED: "Decide for each person which tables, columns and rows they may read", RAG_SQL_ACCESS_FILE: "File with the access levels",
   RAG_GUARDRAIL_STAGES: "When guardrails run", RAG_HIDE_PERSONAL_DATA: "Personal data to replace with [REDACTED]", RAG_SEARCH_METHOD: "Search method",
   RAG_EMBEDDING_PROVIDER: "Where the embedding model runs", RAG_VECTOR_INDEX: "Vector index",
   RAG_TABLE_PREFIX: "Table name prefix", RAG_AI_TEMPERATURE: "Temperature", RAG_AI_MAX_TOKENS: "Longest answer, in tokens",
@@ -365,6 +370,7 @@ const TITLES = {
   RAG_STREAMING_ENABLED: "Show the answer while it is written", RAG_STREAMING_BEFORE_SOURCE_CHECK: "Do not wait for the source check",
 };
 const NOTES = {
+  RAG_SQL_ACCESS_ENABLED: "You write access levels, and how the level of a person is found: from a list, from your own database, or by a function of yours. Every question must then name the person who asks. See docs/SQL_ACCESS.md.",
   RAG_QUERY_REWRITE_ENABLED: "To search again also when the results are weak, switch on the next choice and give a lowest score.",
   RAG_QUERY_REWRITE_ATTEMPTS: "Each time costs one more AI call, and another one if the AI judges the results.",
   RAG_RELEVANCE_METHOD: "The local model needs “Sort results again with a local model”, above. The keyword score, such as BM25, has no fixed scale, so one lowest score does not suit every question. See docs/RETRIES.md.",
@@ -629,6 +635,7 @@ function update() {
 }
 function steps() {
   const answers = on("RAG_AI_ENABLED", v), business = Object.keys(BASES).filter(n => active(BY[n], v)), chat = on("RAG_CHAT_ENABLED", v);
+  const named = on("RAG_ACCESS_ENABLED", v) || on("RAG_SQL_ACCESS_ENABLED", v), user = named ? " --user alice" : "";
   const documents = on("RAG_INGESTION_ENABLED", v), out = [], hand = [];
   const step = (words, ...codes) => out.push(make("li", {}, words, ...codes.map(c => make("code", {textContent: c}))));
   step("Put rag-settings.zip in the folder of the package, next to start.py. You need not unzip it.");
@@ -637,14 +644,15 @@ function steps() {
   const sources = business.map(n => ({RAG_MARIADB_URL: "mariadb", RAG_MYSQL_URL: "mysql", RAG_BUSINESS_POSTGRES_URL: "postgresql"})[n]).join(", ");
   if (business.length && mode !== "ai") step(`Open config/queries.yaml and write your SQL queries under tools. Each needs its source: ${sources}.${on("RAG_DATABASE_IMPORT_ENABLED", v) ? " The import also needs a job there." : ""}`);
   if (business.length && mode !== "approved") step(`In config/queries.yaml, list the tables and columns that the AI may read, under tables and ${sources}. This prints them all to start from; keep only what it needs.`, "python3 start.py tables");
+  if (on("RAG_SQL_ACCESS_ENABLED", v)) step("Open config/sql_access.yaml. Write the access levels, and how to find the level of a person. This shows what somebody may read.", "python3 start.py access --user alice");
   step("Open a terminal in that folder. This installs everything and tests each connection. On Windows, type py instead of python3.", "python3 start.py");
   if (on("RAG_CONTEXT_FILES_ENABLED", v)) step(`Put your files in the folder ${v.RAG_CONTEXT_FOLDER || BY.RAG_CONTEXT_FOLDER.default}. This turns them into Markdown, which you can read and correct there.`, "python3 start.py convert");
   if (documents) step("Add a document. The folder has one to try.", "python3 start.py ingest documents/example.md");
-  if (answers) step("Ask a question.", `python3 start.py ask "${documents ? "How much annual leave do I get?" : "Your question"}"` + (chat ? " --session-id first --scope examples/data/user.json" : ""));
+  if (answers) step("Ask a question.", `python3 start.py ask "${documents ? "How much annual leave do I get?" : "Your question"}"` + user + (chat ? " --session-id first --scope examples/data/user.json" : ""));
   else if (on("RAG_SEARCH_ENABLED", v)) step("Search.", `python3 start.py retrieve "annual leave"`);
-  if (mode !== "approved") step("See the SQL that the AI writes, and its rows.", `python3 start.py sql "Your question"`);
+  if (mode !== "approved") step("See the SQL that the AI writes, and its rows.", `python3 start.py sql "Your question"` + user);
   if (on("RAG_GUARDRAILS_ENABLED", v)) step("See what the guardrails do with a text.", `python3 start.py guard "What does Ana earn?"`);
-  if (on("RAG_CHAT_PAGE_ENABLED", v)) step("Or ask on the chat page. It opens in your browser." + (on("RAG_ACCESS_ENABLED", v) ? " Say whose documents it may use." : ""), "python3 start.py chat" + (on("RAG_ACCESS_ENABLED", v) ? " --user alice" : ""));
+  if (on("RAG_CHAT_PAGE_ENABLED", v)) step("Or ask on the chat page. It opens in your browser." + (named ? " Say who is asking." : ""), "python3 start.py chat" + user);
   if (on("RAG_API_ENABLED", v)) step("Start the API.", "python3 start.py serve");
   $("steps").replaceChildren(...out);
   const names = extras(v).join(",");
