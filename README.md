@@ -74,6 +74,7 @@ Original compressed evidence is returned separately for inspection. Live validat
 | PDF modes | Native, OCR, local VLM, remote vision via LiteLLM; per-page quality routing and extraction prompts |
 | Chunking | Recursive character, model-token, Markdown structure, semantic paragraph grouping |
 | Access | [Lists of people](docs/ACCESS.md) who may see each document, checked before every search |
+| SQL access levels | Optional: [tables, columns, rows and queries](docs/SQL_ACCESS.md) for each person, found by a list, a database query, a function or your application |
 | Metadata | Typed fields and lists, eq/in/ranges, nested AND/OR, mandatory filters, trusted tenant scope |
 | Model calls | LiteLLM multi-deployment routing, cooldowns and explicit bounded retry/fallback policy |
 | Confidence | Selectable retrieval scoring, answer assessment and weighted thresholds; custom scorer registry |

@@ -112,6 +112,7 @@ FILES_BY_GROUP = {
 QUERIES_FILE, OLD_QUERIES_FILE = f"{FOLDER}/queries.yaml", "queries.yaml"
 FIELDS_FILE = f"{FOLDER}/fields.yaml"
 ROUTES_FILE = f"{FOLDER}/routes.yaml"
+SQL_ACCESS_FILE = f"{FOLDER}/sql_access.yaml"
 # Used when there is no routes file. examples/starter/config/routes.yaml has the same ones, to edit.
 DEFAULT_ROUTES: dict[str, Any] = {
     "live_data": {
@@ -818,6 +819,19 @@ SETTINGS: tuple[Setting, ...] = (
         "File with your queries, and with the tables that the AI may read",
         default=QUERIES_FILE,
     ),
+    switch(
+        "RAG_SQL_ACCESS_ENABLED",
+        DATA,
+        "Give each person access levels, which decide the tables, columns, rows and queries that SQL may use. Every "
+        "question then needs the name of the person who asks",
+        "live_data.access.enabled",
+    ),
+    Setting(
+        "RAG_SQL_ACCESS_FILE",
+        DATA,
+        "File with the access levels, and with the logic that finds the level of a person",
+        default=SQL_ACCESS_FILE,
+    ),
     Setting(
         "RAG_SQL_RULES",
         DATA,
@@ -1108,14 +1122,15 @@ def load_config_files(folder: Path) -> tuple[dict[str, str], dict[str, Any]]:
             elif text := _as_text(setting, value):
                 found[setting.name] = text
     # A misspelled file would otherwise switch its guardrails off without a word.
-    own = {QUERIES_FILE, FIELDS_FILE, ROUTES_FILE}
-    for setting_name in ("RAG_QUERIES_FILE", "RAG_FIELDS_FILE", "RAG_ROUTES_FILE"):
+    own = {QUERIES_FILE, FIELDS_FILE, ROUTES_FILE, SQL_ACCESS_FILE}
+    for setting_name in ("RAG_QUERIES_FILE", "RAG_FIELDS_FILE", "RAG_ROUTES_FILE", "RAG_SQL_ACCESS_FILE"):
         own.add(os.environ.get(setting_name) or found.get(setting_name) or QUERIES_FILE)
     for path in paths:
         if f"{FOLDER}/{path.name}" not in known | own:
             names = ", ".join(f"{name}.yaml" for name in FILES_BY_GROUP.values())
             problems.append(
-                f"Unknown file {FOLDER}/{path.name}. The names are {names}, queries.yaml, routes.yaml and fields.yaml"
+                f"Unknown file {FOLDER}/{path.name}. The names are {names}, queries.yaml, routes.yaml, "
+                "sql_access.yaml and fields.yaml"
             )
     if problems:
         raise ConfigurationError("; ".join(problems))
@@ -1486,6 +1501,17 @@ def _business_data(
         return set()
     live = data.setdefault("live_data", {})
     sources = live.setdefault("sources", {})
+    if values.get("RAG_SQL_ACCESS_ENABLED") and (
+        "RAG_SQL_ACCESS_FILE" in given or not get(live, "access.levels")
+    ):
+        name = given.get("RAG_SQL_ACCESS_FILE", SQL_ACCESS_FILE)
+        try:
+            live["access"] = {**read(name), "enabled": True}
+        except ConfigurationError as exc:
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                raise
+            problems.append(f"RAG_SQL_ACCESS_ENABLED needs the file {name} (RAG_SQL_ACCESS_FILE)")
+            return set()
     if any(chosen.values()) and (starter or "RAG_QUERIES_FILE" in given or not live.get("tools")):
         name = given.get("RAG_QUERIES_FILE", QUERIES_FILE)
         try:
@@ -1522,6 +1548,11 @@ def _business_data(
     }
     if get(live, "written.tables"):
         put(live, "written.tables", tables)
+    if get(live, "access.enabled"):
+        source = get(live, "access.who.source")
+        if source in off:
+            problems.append(f"RAG_SQL_ACCESS_ENABLED finds levels in the database {source}, which is off")
+        _narrow(live, off, every - tools.keys())
     jobs = get(data, "db_ingestion.jobs") or {}
     if jobs:
         put(data, "db_ingestion.jobs", {key: job for key, job in jobs.items() if get(job, "tool") in tools})
@@ -1547,7 +1578,7 @@ def _business_data(
                 f"RAG_SQL_MODE={mode} needs RAG_AI_CHOOSES_QUERIES, RAG_PLANNING_ENABLED or "
                 "RAG_QUESTION_ROUTING_ENABLED to be on"
             )
-    for name in ("RAG_DATA_SUMMARY_ENABLED", "RAG_DATABASE_IMPORT_ENABLED"):
+    for name in ("RAG_DATA_SUMMARY_ENABLED", "RAG_DATABASE_IMPORT_ENABLED", "RAG_SQL_ACCESS_ENABLED"):
         if given.get(name) and not live["enabled"]:
             problems.append(f"{name} needs a business database to be on")
     if given.get("RAG_DATABASE_IMPORT_ENABLED") and live["enabled"] and not get(data, "db_ingestion.jobs"):
@@ -1571,6 +1602,16 @@ def _business_data(
         if writer or not get(live, "written.model"):
             put(live, "written.model", writer or get(data, "generation.model"))
     return every
+
+
+def _narrow(live: dict[str, Any], off: set[str], queries: set[str]) -> None:
+    """Leave out of the access levels what belongs to a database that is off."""
+    levels = get(live, "access.levels")
+    for level in levels.values() if isinstance(levels, dict) else ():
+        if isinstance(level, dict) and isinstance(level.get("tables"), dict):
+            level["tables"] = {source: held for source, held in level["tables"].items() if source not in off}
+        if isinstance(level, dict) and isinstance(level.get("queries"), list):
+            level["queries"] = [query for query in level["queries"] if query not in queries]
 
 
 def _routes(

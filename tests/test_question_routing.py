@@ -340,7 +340,7 @@ def test_the_planner_has_its_own_model_without_routing(tmp_path: Path) -> None:
 
 def test_own_routes_come_from_the_file(tmp_path: Path) -> None:
     path = folder(tmp_path / "a", **BASE, **SQL)
-    (path / "config").mkdir()
+    (path / "config").mkdir(exist_ok=True)
     text = (
         "routes:\n  stock:\n    description: Stock\n    use: [sql]\n    queries: [stock]\n"
         "  staff:\n    description: Staff\n    use: [sql]\n    queries: [staff]\n"

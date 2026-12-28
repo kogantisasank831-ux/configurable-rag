@@ -74,6 +74,8 @@ every attempt when texts are saved.
 - **A query can be allowed and still be wrong.** The AI can misread a column. For numbers that matter, write the query
   yourself and use `approved` or `both`.
 - Give the package a database user that may only read, and only these tables. The checks above come on top of that.
+- When people may see different tables, columns or rows, use [access levels](SQL_ACCESS.md). `scope` is the simple form: the
+  same rule for everybody.
 - `scope` is needed on every table with rows of different people. A table without it is open to everyone who can ask.
 - A question costs one or two more model calls. Results pass the guardrails for documents.
 - Recursive queries, `LATERAL`, `UNNEST`, JSON functions and backslashes are refused. Write such queries under `tools`.

@@ -220,6 +220,19 @@ Neither installation had a search database or a search table. Both used a stand-
 reads the files was not tested. Other search databases, OCR, Docling, the local vision model and splitting by tokens
 were not run; the owner accepted the last three as untested.
 
+## Release 0.17.0, 28 December 2026
+
+718 unit tests pass on Linux with Python 3.12, and one was skipped because Tesseract is not installed. The Ragas test was left
+to GitHub.
+
+The access levels ran on PostgreSQL 16 and MariaDB 10.11: the lookup, each kind of row rule, and a question built to fail
+only when a hidden row holds a certain number. Without the limit at the end of the subquery, that question told the
+number apart on both servers; with it, it did not. MySQL is tested only on GitHub.
+
+A project folder made from the starter files, with levels in a PostgreSQL table, was checked and used from the command
+line. The setup page and the package agree on 400 random combinations that include the new switch. Scripted replies stood
+in for the AI, so how a real model words an answer over limited rows was not tested.
+
 ## Release 0.16.0, 26 December 2026
 
 687 unit tests pass on Linux with Python 3.12 and 3.13, and one was skipped because Tesseract is not installed. Ragas passed in

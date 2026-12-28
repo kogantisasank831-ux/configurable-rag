@@ -70,27 +70,31 @@ class InvalidDecision(IntegrationError):
     """Model decision failed structural or policy validation."""
 
 
-def validate_tools(rag: Rag, calls: list[PlannedTool], scope: dict[str, Any]) -> None:
+def validate_tools(rag: Rag, calls: list[PlannedTool], scope: dict[str, Any], budget: Budget) -> None:
     cfg = rag.config.live_data
     if calls and not cfg.enabled:
         raise InvalidDecision("Live tools are disabled")
+    if not calls:
+        return
+    reach = rag.reach(scope, budget)
     if len(calls) > cfg.max_tools:
         raise InvalidDecision("Too many planned live calls")
     for call in calls:
         if call.name == WRITE_SQL and cfg.mode != "approved":
             from .written_sql import valid_request
 
-            if not valid_request(rag.config, call.parameters):
+            if not valid_request(reach, call.parameters):
                 raise InvalidDecision("Invalid request for a written query")
             continue
-        tool = cfg.tools.get(call.name) if cfg.mode != "ai" else None
+        tool = reach.tools.get(call.name) if cfg.mode != "ai" else None
         if tool is None:
             raise InvalidDecision("Unapproved live tool")
         expected = {key for key, rule in tool.parameters.items() if rule.source == "request"}
         if set(call.parameters) != expected:
             raise InvalidDecision("Tool parameters do not match the approved schema")
+        trusted = reach.scope_for(call.name, scope)
         for key, rule in tool.parameters.items():
-            values = scope if rule.source == "scope" else call.parameters
+            values = trusted if rule.source == "scope" else call.parameters
             if key not in values:
                 raise AccessDenied("Missing trusted live-tool scope")
             try:
@@ -106,13 +110,17 @@ def now(config: Config) -> datetime:
     return datetime.now(timezone.utc if zone == "UTC" else ZoneInfo(zone))
 
 
-def offered_tools(config: Config, route: QuestionRoute | None = None) -> dict[str, Any]:
-    """What the AI may choose from: the approved queries, having one written, or both. A route can narrow it."""
+def offered_tools(
+    rag: Rag, scope: dict[str, Any], budget: Budget, route: QuestionRoute | None = None
+) -> dict[str, Any]:
+    """What the AI may choose from: the approved queries, having one written, or both, as far as the person who asks
+    may use them. A route can narrow it."""
     from .written_sql import offer
 
-    live = config.live_data
+    live = rag.config.live_data
     if not live.enabled:
         return {}
+    reach = rag.reach(scope, budget)
     approved = {
         name: {
             "description": tool.description,
@@ -120,17 +128,19 @@ def offered_tools(config: Config, route: QuestionRoute | None = None) -> dict[st
                 key: rule.model_dump() for key, rule in tool.parameters.items() if rule.source == "request"
             },
         }
-        for name, tool in live.tools.items()
+        for name, tool in reach.tools.items()
         if live.mode != "ai"
     }
-    offered = {**approved, **offer(config)}
+    offered = {**approved, **offer(rag.config, reach)}
     if route is None:
         return offered
     allowed = route.queries or offered if "sql" in route.use else ()
     return {name: tool for name, tool in offered.items() if name in allowed}
 
 
-def choose_route(rag: Rag, question: str, budget: Budget, filtered: bool = False) -> RouteChoice:
+def choose_route(
+    rag: Rag, question: str, scope: dict[str, Any], budget: Budget, filtered: bool = False
+) -> RouteChoice:
     """Pick one route, and in the same call the queries it needs. No route means that none fits."""
     config = rag.config
     # A caller who limits the documents wants an answer from them, not from the model's memory.
@@ -142,7 +152,9 @@ def choose_route(rag: Rag, question: str, budget: Budget, filtered: bool = False
     if not routes:
         return RouteChoice(route=None)
     # The planner chooses the queries of a route with a plan.
-    tools = {name: {} if route.plan else offered_tools(config, route) for name, route in routes.items()}
+    tools = {
+        name: {} if route.plan else offered_tools(rag, scope, budget, route) for name, route in routes.items()
+    }
     request = {
         "question": question,
         "routes": {
@@ -190,7 +202,9 @@ def choose_route(rag: Rag, question: str, budget: Budget, filtered: bool = False
             return choice
         if not {tool.name for tool in choice.tools} <= tools[choice.route].keys():
             raise ValueError("Tool does not belong to the route")
-        if routes[choice.route].use == ["sql"] and not routes[choice.route].plan and not choice.tools:
+        # Without a query that this person may use, the route is right and has nothing to show.
+        only_sql = routes[choice.route].use == ["sql"] and not routes[choice.route].plan
+        if only_sql and not choice.tools and tools[choice.route]:
             raise ValueError("No query for a route that uses only SQL")
         return choice
     except (ValueError, IntegrationError) as exc:
@@ -198,18 +212,23 @@ def choose_route(rag: Rag, question: str, budget: Budget, filtered: bool = False
 
 
 def within_reach(
-    config: Config, explicit_tools: bool, route: QuestionRoute | None
+    rag: Rag, scope: dict[str, Any], budget: Budget, explicit_tools: bool, route: QuestionRoute | None
 ) -> tuple[dict[str, Any], bool]:
     """The queries that the planner may choose, and whether it may search the documents."""
-    tools = {} if explicit_tools else offered_tools(config, route)
-    return tools, config.retrieval.enabled and (route is None or "documents" in route.use)
+    tools = {} if explicit_tools else offered_tools(rag, scope, budget, route)
+    return tools, rag.config.retrieval.enabled and (route is None or "documents" in route.use)
 
 
 def plan_question(
-    rag: Rag, question: str, budget: Budget, explicit_tools: bool, route: QuestionRoute | None = None
+    rag: Rag,
+    question: str,
+    scope: dict[str, Any],
+    budget: Budget,
+    explicit_tools: bool,
+    route: QuestionRoute | None = None,
 ) -> QuestionPlan:
     cfg = rag.config.planning
-    tools, documents = within_reach(rag.config, explicit_tools, route)
+    tools, documents = within_reach(rag, scope, budget, explicit_tools, route)
     files = rag.context_file_names() if route is None or "files" in route.use else []
     request = {
         **({"files_always_given": files} if files else {}),
@@ -273,13 +292,14 @@ def plan_next_step(
     evidence: list[dict[str, Any]],
     done: dict[str, Any],
     steps_left: int,
+    scope: dict[str, Any],
     budget: Budget,
     explicit_tools: bool,
     route: QuestionRoute | None,
 ) -> NextStep:
     """What to look up now that the earlier results are known. Nothing means that the evidence is complete."""
     cfg = rag.config.planning
-    tools, documents = within_reach(rag.config, explicit_tools, route)
+    tools, documents = within_reach(rag, scope, budget, explicit_tools, route)
     response = rag.gateway.call(
         cfg.model,
         [

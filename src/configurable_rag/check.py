@@ -162,6 +162,8 @@ def check(config: Config, base: Path, *, models: bool = True) -> list[dict[str, 
                 attempt(
                     f"Tables the AI may read ({source})", lambda source=source: _tables(config, base, source)
                 )
+        if config.live_data.access.enabled:
+            attempt("SQL access levels", lambda: _access(config, base))
     needs = extras(config)
     if "tesseract" in needs:
 
@@ -229,7 +231,7 @@ def _tables(config: Config, base: Path, source: str) -> str:
     live = LiveTools(config, base)
     try:
         for name, table in tables.items():
-            every = {**table.columns, **dict.fromkeys(table.scope, "")}
+            every = {**table.columns, **dict.fromkeys([*table.scope, *_ruled(config, source, name)], "")}
             plain = {name: table.model_copy(update={"columns": every, "scope": {}})}
             sql, _ = secure(f"SELECT * FROM {name}", plain, dialect, {}, 1)
             try:
@@ -239,6 +241,34 @@ def _tables(config: Config, base: Path, source: str) -> str:
     finally:
         live.close()
     return f"{len(tables)} found"
+
+
+def _ruled(config: Config, source: str, table: str) -> list[str]:
+    """The columns that a row rule of an access level looks at. They need not be readable."""
+    access = config.live_data.access
+    grants = [level.table(source, table) for level in access.levels.values()] if access.enabled else []
+    return [column for grant in grants if grant for choice in grant.rows for column in choice]
+
+
+def _access(config: Config, base: Path) -> str:
+    """Whether the logic that finds the levels can run. Whom it gives which level is for `rag access`."""
+    from .live import LiveTools
+    from .sql_access import load
+    from .written_sql import Failed
+
+    access = config.live_data.access
+    live = LiveTools(config, base)
+    try:
+        if access.who.function is not None:
+            load(base, access.who.function)
+        if access.who.query is not None:
+            nobody = dict.fromkeys(live.lookup_binds)
+            live.explain(str(access.who.source), access.who.query, nobody, Budget.from_config(config))
+    except Failed as exc:
+        raise ValueError(f"who.query: {exc}") from None
+    finally:
+        live.close()
+    return f"{len(access.levels)} levels; see what a person may read with: rag access --user NAME"
 
 
 def _check_models(config: Config, attempt: Callable[..., None]) -> None:

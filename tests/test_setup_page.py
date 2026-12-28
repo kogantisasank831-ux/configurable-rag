@@ -368,3 +368,13 @@ def test_choices_that_share_a_word_have_labels_of_their_own() -> None:
     assert "RAG_RELEVANCE_METHOD" in shared["ai"] and "ai:" in words
     for choice in BY_NAME["RAG_RELEVANCE_METHOD"].choices:
         assert f"{choice}:" in own
+
+
+@needs_node
+def test_levels_for_sql_need_chats_separated_by_person(tmp_path: Path) -> None:
+    on = {"RAG_MARIADB_ENABLED": True, "RAG_SQL_ACCESS_ENABLED": True, "RAG_CHAT_ENABLED": True}
+    states = [
+        {**on, "RAG_CHAT_SCOPE_FIELDS": fields} for fields in ("user_id", "", "tenant,user_id", "tenant")
+    ]
+    found = node(tmp_path, "input.map(change => problems({...start(), ...change}).map(p => p.name))", states)
+    assert ["RAG_CHAT_SCOPE_FIELDS" in names for names in found] == [False, False, False, True]

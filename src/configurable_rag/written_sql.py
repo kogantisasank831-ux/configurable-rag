@@ -5,20 +5,23 @@ part that is not listed here, replaces each table by its readable columns and ro
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from .adapters.common import optional
-from .config import WRITE_SQL, Config, ReadableTable
+from .config import WRITE_SQL, Config, GrantedTable, ReadableTable, RowRule
 from .errors import AccessDenied, IntegrationError
 from .intelligence import now
 from .models import Budget, parse_json, prompt_json
 
 if TYPE_CHECKING:
     from .pipeline import Rag
+    from .sql_access import Reach
 
 DIALECTS = {"postgresql": "postgres", "mysql": "mysql", "sqlite": "sqlite"}
 MAX_LENGTH = 20000
 BIND = "rag_scope_"
+EVERY_ROW = 2**63 - 1  # the largest limit that every server accepts
 
 # Syntax, by the names of sqlglot. Anything else is refused, so a new kind of statement is never let through.
 SYNTAX = set(
@@ -57,21 +60,23 @@ class Failed(IntegrationError):
     """The database did not accept the SQL. The message goes back to the model."""
 
 
-def tables_of(config: Config, database: str) -> dict[str, ReadableTable]:
-    tables = config.live_data.written.tables.get(database)
+def tables_of(config: Config, database: str, reach: Reach) -> dict[str, ReadableTable]:
+    tables = reach.tables.get(database)
     if config.live_data.mode == "approved" or not tables:
         raise AccessDenied("The AI may not write SQL for this database")
     return tables
 
 
-def offer(config: Config) -> dict[str, Any]:
+def offer(config: Config, reach: Reach) -> dict[str, Any]:
     """How the choice to write a query looks to the model that picks the queries."""
     live = config.live_data
     if live.mode == "approved":
         return {}
+    if not any(reach.tables.values()):
+        return {}
     readable = {
         database: {name: table.description or "" for name, table in tables.items()}
-        for database, tables in live.written.tables.items()
+        for database, tables in reach.tables.items()
         if tables
     }
     first = "Only when no other listed tool gives the data: have" if live.mode == "both" else "Have"
@@ -87,12 +92,12 @@ def offer(config: Config) -> dict[str, Any]:
     }
 
 
-def valid_request(config: Config, parameters: dict[str, Any]) -> bool:
+def valid_request(reach: Reach, parameters: dict[str, Any]) -> bool:
     return (
         set(parameters) == {"database", "request"}
         and all(isinstance(value, str) and value.strip() for value in parameters.values())
         and len(parameters["request"]) <= 4000
-        and bool(config.live_data.written.tables.get(parameters["database"]))
+        and bool(reach.tables.get(parameters["database"]))
     )
 
 
@@ -170,6 +175,14 @@ def _wrap(
         raise Refused("Each name after WITH must be new, and not the name of a table")
     earlier = {id(cte): list(steps)[:number] for number, cte in enumerate(tree.ctes)}
     marks: dict[str, str] = {}
+    values: dict[str, Any] = {}
+
+    def bind(value: Any) -> str:
+        # The end mark keeps rag_scope_1_ apart from rag_scope_10_.
+        mark = f"{BIND}{len(values)}_"
+        values[mark] = value
+        return mark
+
     known = {alias.lower() for alias in (node.alias for node in tree.find_all(exp.Alias))}
     for alias in tree.find_all(exp.TableAlias):
         known |= {column.name.lower() for column in alias.args.get("columns") or ()}
@@ -195,8 +208,14 @@ def _wrap(
             raise Refused(f"There is no readable table {written}. Readable: {', '.join(tables)}")
         real, rule = readable[written.lower()]
         known |= {column.lower() for column in rule.columns}
-        inner = exp.select(*(exp.column(exp.to_identifier(column, quoted=True)) for column in rule.columns))
         schema, _, plain = real.rpartition(".")
+
+        def own(column: str, plain: str = plain) -> Any:
+            # SQLite takes an unknown name in quotes for a text, unless a table stands before it.
+            table = exp.to_identifier(plain, quoted=True) if dialect == "sqlite" else None
+            return exp.column(exp.to_identifier(column, quoted=True), table=table)
+
+        inner = exp.select(*(own(column) for column in rule.columns))
         inner = inner.from_(
             exp.Table(
                 this=exp.to_identifier(plain, quoted=True),
@@ -206,20 +225,69 @@ def _wrap(
         for column, field in rule.scope.items():
             if type(scope.get(field)) not in (str, int):
                 raise AccessDenied("Missing trusted value for a readable table")
-            # The end mark keeps rag_scope_1_ apart from rag_scope_10_.
-            value = exp.Var(this=marks.setdefault(field, f"{BIND}{len(marks)}_"))
-            own = exp.column(exp.to_identifier(column, quoted=True))
-            inner = inner.where(exp.EQ(this=own, expression=value))
-            if dialect == "mysql":
-                # Otherwise 'a' equals 'A' and 0 equals every word. The first condition can use an index.
-                binary = exp.DataType.build("binary", dialect=name)
-                same = exp.EQ(
-                    this=exp.Cast(this=own.copy(), to=binary),
-                    expression=exp.Cast(this=value.copy(), to=binary.copy()),
+            if field not in marks:
+                marks[field] = bind(scope[field])
+            inner = inner.where(_same(own(column), [marks[field]], exp, name, dialect))
+        if isinstance(rule, GrantedTable) and rule.rows:
+            choices = [
+                exp.and_(
+                    *(
+                        _fits(own(column), wanted, bind, exp, name, dialect)
+                        for column, wanted in choice.items()
+                    )
                 )
-                inner = inner.where(same)
+                for choice in rule.rows
+            ]
+            inner = inner.where(exp.or_(*choices))
+            # A server may test the conditions of the query before those of the subquery. 1 / (salary - 100) would then
+            # fail only when a hidden row has that salary. A limit makes every server finish the subquery first.
+            if dialect == "postgresql":
+                inner = inner.offset(0)
+            else:
+                inner = inner.limit(EVERY_ROW)
         table.replace(exp.Subquery(this=inner, alias=alias.copy()))
-    return known, {mark: scope[field] for field, mark in marks.items()}
+    return known, values
+
+
+def _same(own: Any, marks: list[str], exp: Any, name: str, dialect: str) -> Any:
+    """The column equals one of the values, letter for letter."""
+
+    def equal(left: Any, right: list[Any]) -> Any:
+        if len(right) == 1:
+            return exp.EQ(this=left, expression=right[0])
+        return exp.In(this=left, expressions=right)
+
+    plain = equal(own, [exp.Var(this=mark) for mark in marks])
+    if dialect != "mysql":
+        return plain
+    # Otherwise 'a' equals 'A' and 0 equals every word. The first condition can use an index.
+    binary = exp.DataType.build("binary", dialect=name)
+
+    def exact(value: Any) -> Any:
+        return exp.Cast(this=value, to=binary.copy())
+
+    return exp.and_(plain, equal(exact(own.copy()), [exact(exp.Var(this=mark)) for mark in marks]))
+
+
+def _fits(own: Any, rule: RowRule, bind: Any, exp: Any, name: str, dialect: str) -> Any:
+    """The condition for one column of a row rule. An empty column (NULL) fits none of them."""
+    if rule.equals is not None:
+        # A date has one spelling, but a column with a time has another as text.
+        wanted = rule.equals if isinstance(rule.equals, list) else [rule.equals]
+        days = [value for value in wanted if isinstance(value, date)]
+        others = [value for value in wanted if not isinstance(value, date)]
+        found = [_same(own, [bind(value) for value in others], exp, name, dialect)] if others else []
+        found += [_same(own.copy(), [bind(value) for value in days], exp, name, "")] if days else []
+        return exp.or_(*found)
+    if rule.not_equals is not None:
+        refused = rule.not_equals if isinstance(rule.not_equals, list) else [rule.not_equals]
+        return exp.Not(this=exp.In(this=own, expressions=[exp.Var(this=bind(value)) for value in refused]))
+    limits = []
+    if rule.min is not None:
+        limits.append(exp.GTE(this=own, expression=exp.Var(this=bind(rule.min))))
+    if rule.max is not None:
+        limits.append(exp.LTE(this=own.copy(), expression=exp.Var(this=bind(rule.max))))
+    return exp.and_(*limits)
 
 
 def write(
@@ -227,7 +295,7 @@ def write(
 ) -> str | None:
     """Let the model write a query and correct it until the database accepts it. None: the tables cannot answer."""
     live = rag.config.live_data
-    cfg, tables = live.written, tables_of(rag.config, database)
+    cfg, tables = live.written, tables_of(rag.config, database, rag.live.reach(scope, budget))
     dialect = live.sources[database].dialect
     kind = rag.live.kind(database)
     system = (

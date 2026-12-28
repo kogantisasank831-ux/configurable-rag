@@ -16,6 +16,13 @@ sql_mode: approved
 # File with your queries, and with the tables that the AI may read.
 queries_file: config/queries.yaml
 
+# Give each person access levels, which decide the tables, columns, rows and queries that SQL may use. Every
+# question then needs the name of the person who asks.
+sql_access_enabled: false
+
+# File with the access levels, and with the logic that finds the level of a person.
+sql_access_file: config/sql_access.yaml
+
 # Rules for the SQL that the AI writes, in your own words.
 sql_rules:
 

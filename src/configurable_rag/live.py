@@ -7,13 +7,16 @@ import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .adapters.common import env, optional
 from .config import WRITE_SQL, Config
 from .errors import AccessDenied, ConfigurationError, IntegrationError
 from .filters import typed
 from .models import Budget
+
+if TYPE_CHECKING:
+    from .sql_access import Reach
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +29,11 @@ def validate_query(sql: str) -> None:
         raise ConfigurationError("Live templates cannot contain semicolons or comments")
     if re.search(r"\b(INTO|FOR\s+UPDATE|LOCK|OUTFILE|DUMPFILE)\b", sql, flags=re.I):
         raise ConfigurationError("Unsupported live query clause")
+
+
+def binds_of(sql: str) -> set[str]:
+    # Same rule as SQLAlchemy text(): a literal colon is written as \: in the template.
+    return set(re.findall(r"(?<![:\w\\]):(\w+)(?!:)", sql))
 
 
 class QueryError(IntegrationError):
@@ -44,11 +52,20 @@ class LiveTools:
         for name, tool in config.live_data.tools.items():
             sql = tool.sql or (base / str(tool.query_file)).read_text(encoding="utf-8")
             validate_query(sql)
-            # Same rule as SQLAlchemy text(): a literal colon is written as \: in the template.
-            binds = set(re.findall(r"(?<![:\w\\]):(\w+)(?!:)", sql))
-            if binds != set(tool.parameters):
+            if binds_of(sql) != set(tool.parameters):
                 raise ConfigurationError(f"SQL bind parameters differ from declared parameters: {name}")
             self.templates[name] = sql
+        self.lookup_binds: set[str] = set()
+        who = config.live_data.access.who
+        if config.live_data.access.enabled and who.query is not None:
+            validate_query(who.query)
+            self.lookup_binds = binds_of(who.query)
+
+    def reach(self, scope: dict[str, Any], budget: Budget | None) -> Reach:
+        """What the person who asks may read. Everything that offers or runs a query starts from here."""
+        from .sql_access import find
+
+        return find(self, scope, budget)
 
     def _engine(self, source: str) -> Any:
         if source not in self.engines:
@@ -70,9 +87,20 @@ class LiveTools:
         return self.engines[source]
 
     def execute(
-        self, name: str, parameters: dict[str, Any], scope: dict[str, Any], budget: Budget
+        self,
+        name: str,
+        parameters: dict[str, Any],
+        scope: dict[str, Any],
+        budget: Budget,
+        *,
+        job: bool = False,
     ) -> dict[str, Any]:
-        tool = self.config.live_data.tools.get(name)
+        """job: copies rows into the document search for everyone, so it does not depend on one person's level."""
+        if job:
+            tool = self.config.live_data.tools.get(name)
+        else:
+            reach = self.reach(scope, budget)
+            tool, scope = reach.tools.get(name), reach.scope_for(name, scope)
         if tool is None:
             raise AccessDenied("Unknown or unapproved database tool")
         request_keys = {key for key, rule in tool.parameters.items() if rule.source == "request"}
@@ -94,10 +122,14 @@ class LiveTools:
         """Run SQL that the AI wrote. It is checked here again: this is the only way to the database."""
         from .written_sql import secure, tables_of
 
-        cfg, tables = self.config.live_data.written, tables_of(self.config, database)
+        cfg = self.config.live_data.written
+        tables = tables_of(self.config, database, self.reach(scope, budget))
         dialect = self.config.live_data.sources[database].dialect
         text, values = secure(sql, tables, dialect, scope, cfg.max_rows)
         result = self._fetch(WRITE_SQL, database, text, values, cfg.max_rows, cfg.timeout_seconds, budget)
+        if self.config.live_data.access.enabled and values:
+            # Otherwise a total over some rows reads like the total over all of them.
+            result["rows_limited"] = "Covers only the rows that the person who asks may see"
         return {**result, "sql": sql}
 
     def explain(self, database: str, sql: str, values: dict[str, Any], budget: Budget) -> None:

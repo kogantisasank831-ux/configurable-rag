@@ -6,6 +6,7 @@ Passwords and keys are in `.env`. Everything else is in the folder `config`, one
 |---|---|
 | `config/sql.yaml` | Business databases, who writes the SQL; see [SQL.md](SQL.md) |
 | `config/queries.yaml` | Your SQL queries, and the tables that the AI may read |
+| `config/sql_access.yaml` | Who may read what with SQL; see [SQL_ACCESS.md](SQL_ACCESS.md) |
 | `config/context.yaml` | A few files that the AI reads whole; see [SOURCES.md](SOURCES.md) |
 | `config/search.yaml` | Document search, embeddings, reranking |
 | `config/ingestion.yaml` | How documents are read and split; see [INGESTION.md](INGESTION.md) |
@@ -50,6 +51,7 @@ rag ask "How much annual leave do I get?"
 | MariaDB, Elasticsearch or Qdrant for documents | `search_database` in `search.yaml`, and the address in `.env`. For MariaDB see [below](#documents-in-mariadb) |
 | Live data from MariaDB | `mariadb_enabled: true` in `sql.yaml`, `RAG_MARIADB_URL` in `.env`, and `queries.yaml` |
 | SQL written by the AI | `sql_mode: ai` or `both` in `sql.yaml`, and `tables` in `queries.yaml` |
+| SQL that shows each person only some tables, columns or rows | `sql_access_enabled: true` in `sql.yaml`, and `sql_access.yaml`; see [SQL_ACCESS.md](SQL_ACCESS.md) |
 | Guardrails | `guardrails_enabled: true` and the rules you want in `guardrails.yaml` |
 | Documents that only some people may see | `access_enabled: true` in `search.yaml`; see [ACCESS.md](ACCESS.md) |
 | Search by meaning | `embedding_enabled: true`, the model and its dimensions in `search.yaml`; PostgreSQL also needs `CREATE EXTENSION vector` |

@@ -1,0 +1,40 @@
+# Who may read what with SQL. Used when sql_access_enabled is on in sql.yaml; see docs/SQL_ACCESS.md.
+# `rag access --user alice` shows what one person may read.
+
+# How the level of a person is found. Keep exactly one of the four ways.
+who:
+  # 1. A list in this file: the name of the person, and one level or several.
+  people:
+    alice: management
+    bob: sales
+
+  # 2. A query on your own database. It returns the column level. Every other column, such as region here, is a value
+  #    that the row rules below can use. A person may have several rows.
+  # source: mariadb
+  # query: SELECT role AS level, region FROM staff WHERE login = :user_id
+
+  # 3. A Python function of yours, for any other logic.
+  # function: config/access_rules.py:levels
+
+  # 4. Your application already knows the level and sends it with each question, under this name.
+  # scope: access_level
+
+# The level of a person for whom none was found. Empty: that person can read nothing with SQL.
+default:
+
+# What each level may read, the highest level first. Tables and queries are those of queries.yaml; a level can only
+# make them smaller. What a level does not name stays closed.
+levels:
+  management:
+    tables: all
+    queries: all
+  sales:
+    queries: [stock]
+    tables:
+      mariadb:
+        stock:
+          columns: [name, quantity]      # or hide: [purchase_price]
+          # Only some rows. A row is readable when it fits one of the lines; within a line, everything must fit.
+          # rows:
+          #   - {region: {person: region}}                   # the person's own region, or regions
+          #   - {status: {equals: [open, paid]}, amount: {max: 10000}}

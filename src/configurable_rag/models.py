@@ -34,6 +34,7 @@ class Budget:
     originals: dict[str, str] = field(default_factory=dict)
     guarded: set[tuple[str, str]] = field(default_factory=set)
     meter_embeddings: bool = True
+    reach: dict[str, Any] = field(default_factory=dict)  # what the person may read with SQL, by trusted scope
 
     @classmethod
     def from_config(cls, config: Config) -> Budget:

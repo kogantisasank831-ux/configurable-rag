@@ -75,7 +75,7 @@ call to the AI model.
 These lists protect **documents in the search**. Two other sources have rules of their own:
 
 - Files in the `context` folder go to everyone who can ask. Do not put restricted files there.
-- For SQL, use the trusted name in your approved queries, or `scope` for tables that the AI may read; see
-  [SQL.md](SQL.md).
+- For SQL there are access levels for tables, columns and rows; see [SQL_ACCESS.md](SQL_ACCESS.md). They use the same
+  name of the person.
 
 A question that was stopped and is resumed within `resume_hours` can use what it found before a list was changed.

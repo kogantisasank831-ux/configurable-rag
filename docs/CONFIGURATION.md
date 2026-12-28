@@ -31,7 +31,7 @@ bulk/database ingestion, structured output and offline evaluation.
 | `fallback` | One-level alias-to-backup lists for availability failures; lists are not recursively expanded |
 | `retry` | Additional attempts per alias and bounded exponential backoff |
 | `guardrails` | `stages`, local rules or LiteLLM Proxy forwarding; see [GUARDRAILS.md](GUARDRAILS.md) |
-| `live_data` | Source connections, `mode`, trusted query templates, typed parameters, optional automatic routing; `written`: model, rules, tables and limits for AI-written SQL, see [SQL.md](SQL.md) |
+| `live_data` | Source connections, `mode`, trusted query templates, typed parameters, optional automatic routing; `written`: model, rules, tables and limits for AI-written SQL, see [SQL.md](SQL.md); `access`: levels for each person, see [SQL_ACCESS.md](SQL_ACCESS.md) |
 | `api` | API-key environment reference, host/port, trusted static scope |
 | `chat_page` | A chat page for this computer only, with its port; requires generation; see [STREAMING.md](STREAMING.md) |
 | `streaming` | Show steps and words while a question is answered; requires generation; see [STREAMING.md](STREAMING.md) |
